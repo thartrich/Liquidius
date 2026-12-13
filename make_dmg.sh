@@ -1,8 +1,20 @@
 #!/bin/bash
 # Builds Liquidius.app and packs it into build/Liquidius.dmg: a styled window with the
 # background in Resources/dmg, the app on the left and an Applications shortcut on the right.
+#
+#   ./make_dmg.sh          background matches this Mac's current appearance
+#   ./make_dmg.sh light    light background
+#   ./make_dmg.sh dark     dark background
+#
+# Finder shows one fixed picture behind a DMG window and doesn't switch it with the
+# viewer's appearance, so the style is picked when the DMG is built.
 set -euo pipefail
 cd "$(dirname "$0")"
+STYLE="${1:-auto}"
+if [ "$STYLE" = auto ]; then
+  if [ "$(defaults read -g AppleInterfaceStyle 2>/dev/null)" = Dark ]; then STYLE=dark; else STYLE=light; fi
+fi
+case "$STYLE" in light|dark) ;; *) echo "usage: $0 [light|dark]"; exit 1;; esac
 ./build.sh
 
 NAME="Liquidius"
@@ -17,7 +29,7 @@ mkdir -p "$STAGE/.background"
 cp -R build/$NAME.app "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 # 1x + 2x in one TIFF so Retina screens get the sharp version
-tiffutil -cathidpicheck Resources/dmg/background.png Resources/dmg/background@2x.png \
+tiffutil -cathidpicheck Resources/dmg/background-$STYLE.png Resources/dmg/background-$STYLE@2x.png \
   -out "$STAGE/.background/background.tiff"
 
 # Make a writable image, lay out the Finder window, then compress it
@@ -55,4 +67,4 @@ sync
 hdiutil detach "$DEV" -quiet
 hdiutil convert "$RW" -format UDZO -imagekey zlib-level=9 -o "$DMG"
 rm -rf "$STAGE" "$RW"
-echo "Built $DMG"
+echo "Built $DMG ($STYLE background)"

@@ -22,9 +22,16 @@ sleep, wake and the lock screen, so the corners never pop or fly. No permissions
 ./make_dmg.sh
 ```
 
+<p align="center">
+  <img src="Resources/dmg/background-light@2x.png" width="49%" alt="DMG window, light">
+  <img src="Resources/dmg/background-dark@2x.png" width="49%" alt="DMG window, dark">
+</p>
+
 This builds a universal app (Apple silicon and Intel) and writes `build/Liquidius.dmg`
-with an Applications shortcut. The DMG window uses `Resources/dmg/background.png` (and `@2x`),
-drawn by `design/make_dmg_background.py`; the script sets the window size and icon positions
+with an Applications shortcut. The DMG window background comes in light and dark versions
+(`Resources/dmg/background-light.png` / `background-dark.png`, drawn by `design/make_dmg_background.py`).
+Finder can't switch a DMG background with the viewer's appearance, so the script uses your Mac's
+current appearance, or pass `light` or `dark` (`./make_dmg.sh dark`). It sets the window size and icon positions
 through Finder, so the first run asks once to let Terminal control Finder. The app is ad-hoc signed, not notarized, so on another Mac
 the first launch needs right-click > Open (or System Settings > Privacy & Security > Open Anyway).
 
