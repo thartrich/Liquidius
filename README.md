@@ -4,6 +4,14 @@ Rounded corners for every Mac display, poured in like liquid. Liquidius stays on
 sleep, wake and the lock screen, so the corners never pop or fly. No permissions needed
 (no Screen Recording, no Accessibility).
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="Resources/dmg/background-dark@2x.png">
+    <source media="(prefers-color-scheme: light)" srcset="Resources/dmg/background-light@2x.png">
+    <img src="Resources/dmg/background-light@2x.png" width="660" alt="The Liquidius DMG window">
+  </picture>
+</p>
+
 ## Build and install
 
 1. Install the Command Line Tools once (skip if `swiftc --version` works): `xcode-select --install`
@@ -22,10 +30,6 @@ sleep, wake and the lock screen, so the corners never pop or fly. No permissions
 ./make_dmg.sh
 ```
 
-<p align="center">
-  <img src="Resources/dmg/background-light@2x.png" width="49%" alt="DMG window, light">
-  <img src="Resources/dmg/background-dark@2x.png" width="49%" alt="DMG window, dark">
-</p>
 
 This builds a universal app (Apple silicon and Intel) and writes `build/Liquidius.dmg`
 with an Applications shortcut. The DMG window background comes in light and dark versions
