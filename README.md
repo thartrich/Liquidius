@@ -6,9 +6,9 @@ sleep, wake and the lock screen, so the corners never pop or fly. No permissions
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="Resources/dmg/background-dark@2x.png">
-    <source media="(prefers-color-scheme: light)" srcset="Resources/dmg/background-light@2x.png">
-    <img src="Resources/dmg/background-light@2x.png" width="660" alt="The Liquidius DMG window">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/hero-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/hero-light.png">
+    <img src="docs/hero-light.png" width="720" alt="Liquidius rounding the corners of a Studio Display">
   </picture>
 </p>
 
