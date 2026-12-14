@@ -106,6 +106,7 @@ struct SettingsView: View {
     @AppStorage("display.primary") private var primaryDisplay = true
     @AppStorage("display.secondary") private var secondaryDisplays = true
     @AppStorage("roundSpaces") private var roundSpaces = true
+    @AppStorage("cursorFence") private var cursorFence = false
     @AppStorage("corner.topLeft") private var tl = true
     @AppStorage("corner.topRight") private var tr = true
     @AppStorage("corner.bottomLeft") private var bl = true
@@ -143,6 +144,10 @@ struct SettingsView: View {
                 Divider()
                 row("Round desktops when switching Spaces") {
                     Toggle("", isOn: $roundSpaces).labelsHidden().toggleStyle(.switch)
+                }
+                Divider()
+                row("Keep pointer inside rounded corners") {
+                    Toggle("", isOn: $cursorFence).labelsHidden().toggleStyle(.switch)
                 }
             }
             card {
@@ -194,6 +199,7 @@ struct SettingsView: View {
         .onChange(of: primaryDisplay) { _ in controller.displaysChanged() }
         .onChange(of: secondaryDisplays) { _ in controller.displaysChanged() }
         .onChange(of: roundSpaces) { _ in controller.spacesSettingChanged() }
+        .onChange(of: cursorFence) { _ in controller.cursorSettingChanged() }
         .onChange(of: showMenuBarIcon) { _ in
             NotificationCenter.default.post(name: .menuBarIconSettingChanged, object: nil)
         }

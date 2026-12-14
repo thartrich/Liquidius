@@ -67,6 +67,12 @@ starts at login it stays out of the way and just rounds the corners.
   lock-screen animation. To avoid that they hide after 10 seconds without input, when the display
   sleeps or the screen locks, and come back as soon as you use the keyboard, mouse or trackpad.
   The corners on the glass are never affected.
+- **Keep pointer inside rounded corners** (off by default): when the pointer moves into a
+  rounded corner it slides along the curve instead of going into the black, like the top corners
+  of a MacBook with a notch. No permissions: Liquidius watches mouse movement (allowed for any app)
+  and nudges the pointer back onto the curve. Because it corrects each move as it arrives rather
+  than filtering it beforehand (that would need Accessibility), a fast flick into a corner can show
+  the pointer past the curve for a single frame.
 - **Lock screen**
   - **Stay on** (default): corners sit in a private WindowServer layer at lock-screen level,
     so they stay on the lock screen and don't scale with the desktop. Uses private SkyLight

@@ -31,6 +31,7 @@ enum Settings {
             "display.primary": true,
             "display.secondary": true,
             "roundSpaces": true,
+            "cursorFence": false,
             "corner.topLeft": true, "corner.topRight": true,
             "corner.bottomLeft": true, "corner.bottomRight": true,
         ])
@@ -47,6 +48,9 @@ enum Settings {
     /// Also round each desktop itself, so it has rounded corners while it slides during a
     /// Spaces swipe.
     static var roundSpaces: Bool { d.bool(forKey: "roundSpaces") }
+
+    /// Keep the mouse pointer inside the rounded corners, like the top corners of a MacBook.
+    static var cursorFence: Bool { d.bool(forKey: "cursorFence") }
 
     static var radius: CGFloat {
         get { CGFloat(d.double(forKey: "radius")) }
@@ -166,6 +170,68 @@ final class Spaces {
         let ids = windows.map { $0.windowNumber }.filter { $0 > 0 }
         guard !ids.isEmpty else { return }
         moveWindows(connection, ids as CFArray, space)
+    }
+}
+
+// MARK: - Pointer fence
+
+/// Keeps the pointer inside the rounded corners: when it moves into the black part of a
+/// corner, it's slid back onto the curve, so dragging into a corner traces the arc.
+///
+/// No permissions: it listens to mouse-move events (which, unlike key events, any app may
+/// observe) and moves the pointer with CGWarpMouseCursorPosition. It reacts to each move as
+/// it arrives, rather than filtering it beforehand (that would need Accessibility), so on a
+/// fast flick into a corner the pointer can show one frame past the curve before it settles.
+final class CursorFence {
+    private var monitors: [Any] = []
+    private let source = CGEventSource(stateID: .combinedSessionState)
+
+    func update() {
+        stop()
+        guard Settings.enabled, Settings.cursorFence else { return }
+        // Without this, macOS ignores the mouse for a quarter second after each warp, which
+        // would make the pointer feel sticky along the curve.
+        source?.localEventsSuppressionInterval = 0
+        let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
+        if let g = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] _ in self?.check() }) {
+            monitors.append(g)
+        }
+        if let l = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { [weak self] e in self?.check(); return e }) {
+            monitors.append(l)
+        }
+    }
+
+    func stop() {
+        monitors.forEach { NSEvent.removeMonitor($0) }
+        monitors.removeAll()
+    }
+
+    private func check() {
+        let p = NSEvent.mouseLocation
+        guard let screen = NSScreen.screens.first(where: { NSMouseInRect(p, $0.frame, false) }),
+              Settings.wants(screen) else { return }
+        let f = screen.frame
+        let r = Settings.radius
+        guard r > 1 else { return }
+        for corner in Corner.allCases where Settings.isOn(corner) {
+            let left = corner == .topLeft || corner == .bottomLeft
+            let bottom = corner == .bottomLeft || corner == .bottomRight
+            // Centre of the corner's circle, in screen coordinates (y up).
+            let cx = left ? f.minX + r : f.maxX - r
+            let cy = bottom ? f.minY + r : f.maxY - r
+            let inCorner = (left ? p.x < cx : p.x > cx) && (bottom ? p.y < cy : p.y > cy)
+            guard inCorner else { continue }
+            let dx = p.x - cx, dy = p.y - cy
+            let d = hypot(dx, dy)
+            let limit = r - 1          // stay a hair inside the curve
+            guard d > limit, d > 0 else { return }
+            let q = CGPoint(x: cx + dx * limit / d, y: cy + dy * limit / d)
+            // Cocoa (y up from the bottom of the main display) to Quartz (y down from its top).
+            let mainHeight = NSScreen.screens.first?.frame.height ?? 0
+            CGWarpMouseCursorPosition(CGPoint(x: q.x, y: mainHeight - q.y))
+            CGAssociateMouseAndMouseCursorPosition(1)
+            return
+        }
     }
 }
 
@@ -336,6 +402,7 @@ final class CornerController: NSObject {
     /// including ones you just added).
     private var spaceSetsByID: [CGDirectDisplayID: [UInt64: [CornerWindow]]] = [:]
     private var spaceTimer: Timer?
+    let cursorFence = CursorFence()
     /// The per-Space corners belong to the desktop, so macOS scales them along with it when
     /// the lock screen comes in, which looks like corners flying. They're only needed while
     /// you swipe between Spaces, so they hide whenever you're idle or locked and come back
@@ -537,6 +604,9 @@ final class CornerController: NSObject {
         spaceSetsByID.removeAll()
     }
 
+    /// The pointer switch changed (also follows the main on/off switch).
+    func cursorSettingChanged() { cursorFence.update() }
+
     /// The Rounded desktops switch changed.
     func spacesSettingChanged() {
         clearSpaces()
@@ -607,6 +677,7 @@ final class CornerController: NSObject {
 
     func setEnabled(_ on: Bool) {
         Settings.enabled = on
+        cursorFence.update()
         if on {
             sync(fadeInNew: true)   // pours in
         } else {
@@ -716,6 +787,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // settle first. The corner windows start empty (square), so nothing shows until then.
         let justBooted = ProcessInfo.processInfo.systemUptime < 300
         corners.sync(fadeInNew: true, pourDelay: justBooted ? 1.6 : 0.2)
+        corners.cursorSettingChanged()
         // Opening Liquidius yourself (double-click, Spotlight, Launchpad) shows the panel.
         // Starting at login or right after a restart doesn't: it just rounds the corners.
         let firstLaunch = !UserDefaults.standard.bool(forKey: "hasLaunched")
