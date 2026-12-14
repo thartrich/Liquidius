@@ -8,8 +8,6 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 HERE=os.path.dirname(os.path.abspath(__file__)); BASE=os.path.dirname(HERE)
 S=2; W,H=660*S,400*S
 BZ=14*S; R=20*S
-OX=OY=0  # shifts the windows, used by the README hero
-MS=TL=1.0  # menu bar and traffic light scale, smaller in the README hero
 SF='/System/Library/Fonts/SFNS.ttf'
 def font(size, weight='Medium'):
     if os.path.exists(SF):
@@ -44,7 +42,7 @@ def render(name,st):
         layer.putalpha(Image.composite(layer.getchannel('A'),Image.new('L',(W,H),0),SCREEN)); img.alpha_composite(layer)
 
     def window(x,y,w,h,content):
-        x,y,w,h=(x+OX)*S,(y+OY)*S,w*S,h*S; r=11*S
+        x,y,w,h=x*S,y*S,w*S,h*S; r=11*S
         sh_=Image.new('RGBA',(W,H),(0,0,0,0))
         ImageDraw.Draw(sh_).rounded_rectangle((x,y+10*S,x+w,y+h+10*S),radius=r,fill=st['shadow'])
         put(sh_.filter(ImageFilter.GaussianBlur(16*S)))
@@ -52,8 +50,8 @@ def render(name,st):
         dl.rounded_rectangle((x,y,x+w,y+h),radius=r,fill=st['win'],outline=st['rim'],width=S)
         content(dl,x,y,w,h)
         for i,n in enumerate(['light-red','light-yellow','light-green']):
-            L=Image.open(io.BytesIO(cairosvg.svg2png(url=os.path.join(HERE,f'{n}.svg'),output_width=int(12*S*TL),output_height=int(12*S*TL)))).convert('RGBA')
-            lay.alpha_composite(L,(x+int((14+i*20*TL)*S),y+int((14+6*(1-TL))*S)))
+            L=Image.open(io.BytesIO(cairosvg.svg2png(url=os.path.join(HERE,f'{n}.svg'),output_width=12*S,output_height=12*S))).convert('RGBA')
+            lay.alpha_composite(L,(x+14*S+i*20*S,y+14*S))
         put(lay)
 
     def calendar(d,x,y,w,h):
@@ -101,31 +99,16 @@ def render(name,st):
 
     # transparent menu bar
     my=BZ+14*S
-    logo=Image.open(io.BytesIO(cairosvg.svg2png(url=os.path.join(HERE,'menu-logo.svg'),output_width=int(13*S*MS*814/1000),output_height=int(13*S*MS)))).convert('RGBA')
+    logo=Image.open(io.BytesIO(cairosvg.svg2png(url=os.path.join(HERE,'menu-logo.svg'),output_width=int(13*S*814/1000),output_height=13*S))).convert('RGBA')
     tint=Image.new('RGBA',logo.size,st['menu']); tint.putalpha(logo.getchannel('A'))
-    lx=BZ+30*S; img.alpha_composite(tint,(lx,int(my-6.5*S*MS)))
-    d=ImageDraw.Draw(img); f=font(12*S*MS); x=lx+logo.width+16*S*MS
+    lx=BZ+30*S; img.alpha_composite(tint,(lx,int(my-6.5*S)))
+    d=ImageDraw.Draw(img); f=font(12*S); x=lx+logo.width+16*S
     for word in ['Liquidius','File','Edit']:
-        d.text((x,my),word,font=font(12*S*MS,'Bold' if word=='Liquidius' else 'Medium'),fill=st['menu'],anchor='lm')
-        x+=d.textlength(word,font=f)+16*S*MS
+        d.text((x,my),word,font=font(12*S,'Bold' if word=='Liquidius' else 'Medium'),fill=st['menu'],anchor='lm')
+        x+=d.textlength(word,font=f)+16*S
 
-    if name.startswith('hero'): return img
     out=os.path.join(BASE,'Resources','dmg'); os.makedirs(out,exist_ok=True)
     img.convert('RGB').save(os.path.join(out,f'background-{name}@2x.png'))
     img.convert('RGB').resize((W//2,H//2),Image.LANCZOS).save(os.path.join(out,f'background-{name}.png'))
 
 for n,st in STYLES.items(): render(n,st)
-
-# README hero: the same desktop at 16:9, with Liquidius' rounded corners, inside the
-# Studio Display frame (design/studio-display.svg; its screen sits 69 units in from the edge).
-FW,FH,FB=3089,1798.45,69
-OUTW=1600
-frame=Image.open(io.BytesIO(cairosvg.svg2png(url=os.path.join(HERE,'studio-display.svg'),output_width=OUTW))).convert('RGBA')
-k=OUTW/FW
-sx,sy=round(FB*k),round(FB*k); sw,sh=round((FW-2*FB)*k),round((FH-2*FB)*k)
-S=3; W,H=704*S,396*S; BZ=0; R=7*S; OX,OY=22,-4; MS=0.75; TL=0.75
-docs=os.path.join(BASE,'docs'); os.makedirs(docs,exist_ok=True)
-for n,st in STYLES.items():
-    scene=render('hero-'+n,st).resize((sw,sh),Image.LANCZOS)
-    out=frame.copy(); out.alpha_composite(scene,(sx,sy))
-    out.save(os.path.join(docs,f'hero-{n}.png'),optimize=True)
