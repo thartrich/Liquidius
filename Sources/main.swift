@@ -30,6 +30,7 @@ enum Settings {
             "showMenuBarIcon": true,
             "display.primary": true,
             "display.secondary": true,
+            "roundSpaces": true,
             "corner.topLeft": true, "corner.topRight": true,
             "corner.bottomLeft": true, "corner.bottomRight": true,
         ])
@@ -42,6 +43,10 @@ enum Settings {
         let isPrimary = screen == NSScreen.screens.first
         return d.bool(forKey: isPrimary ? "display.primary" : "display.secondary")
     }
+
+    /// Also round each desktop itself, so it has rounded corners while it slides during a
+    /// Spaces swipe.
+    static var roundSpaces: Bool { d.bool(forKey: "roundSpaces") }
 
     static var radius: CGFloat {
         get { CGFloat(d.double(forKey: "radius")) }
@@ -109,6 +114,61 @@ final class SkyLight {
     }
 }
 
+// MARK: - Spaces (private API, read-only list of Spaces + moving our own windows)
+
+/// Lists every Space on every display and moves Liquidius' own windows onto a given Space,
+/// so a new desktop gets its rounded corners the moment it's added, not when first visited.
+/// No permissions needed: it only touches windows this app owns. Falls back to the public
+/// "make them when you arrive" approach if a macOS update removes these calls.
+final class Spaces {
+    static let shared = Spaces()
+
+    private typealias MainConnectionID = @convention(c) () -> Int32
+    private typealias CopyManagedDisplaySpaces = @convention(c) (Int32) -> Unmanaged<CFArray>?
+    private typealias MoveWindows = @convention(c) (Int32, CFArray, UInt64) -> Void
+
+    private var connection: Int32 = 0
+    private var copySpaces: CopyManagedDisplaySpaces?
+    private var moveWindows: MoveWindows?
+    private(set) var available = false
+
+    private init() {
+        let path = "/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight"
+        guard let h = dlopen(path, RTLD_NOW),
+              let pConn = dlsym(h, "SLSMainConnectionID"),
+              let pCopy = dlsym(h, "SLSCopyManagedDisplaySpaces"),
+              let pMove = dlsym(h, "SLSMoveWindowsToManagedSpace")
+        else { return }
+        connection = unsafeBitCast(pConn, to: MainConnectionID.self)()
+        copySpaces = unsafeBitCast(pCopy, to: CopyManagedDisplaySpaces.self)
+        moveWindows = unsafeBitCast(pMove, to: MoveWindows.self)
+        available = connection != 0
+    }
+
+    /// Space IDs per display UUID (uppercased). "MAIN" means displays share Spaces.
+    func list() -> [String: [UInt64]]? {
+        guard available, let copySpaces,
+              let raw = copySpaces(connection)?.takeRetainedValue() as? [[String: Any]]
+        else { return nil }
+        var out: [String: [UInt64]] = [:]
+        for display in raw {
+            guard let uuid = display["Display Identifier"] as? String,
+                  let spaces = display["Spaces"] as? [[String: Any]] else { continue }
+            out[uuid.uppercased()] = spaces.compactMap {
+                ($0["ManagedSpaceID"] as? NSNumber)?.uint64Value ?? ($0["id64"] as? NSNumber)?.uint64Value
+            }
+        }
+        return out.isEmpty ? nil : out
+    }
+
+    func move(_ windows: [NSWindow], to space: UInt64) {
+        guard let moveWindows else { return }
+        let ids = windows.map { $0.windowNumber }.filter { $0 > 0 }
+        guard !ids.isEmpty else { return }
+        moveWindows(connection, ids as CFArray, space)
+    }
+}
+
 // MARK: - Corner shape
 
 enum Corner: CaseIterable { case bottomLeft, bottomRight, topLeft, topRight }
@@ -157,7 +217,9 @@ final class CornerWindow: NSWindow {
     let corner: Corner
     private let shape = CAShapeLayer()
 
-    init(corner: Corner) {
+    /// perSpace: the window belongs to one desktop and slides with it during a Spaces swipe,
+    /// instead of staying glued to the glass.
+    init(corner: Corner, perSpace: Bool = false) {
         self.corner = corner
         super.init(contentRect: NSRect(x: 0, y: 0, width: 1, height: 1),
                    styleMask: .borderless, backing: .buffered, defer: false)
@@ -171,7 +233,9 @@ final class CornerWindow: NSWindow {
         canHide = false                      // survives "Hide Others"
         animationBehavior = .none            // no system zoom/fade when ordering in/out
         canBecomeVisibleWithoutLogin = true
-        collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+        collectionBehavior = perSpace
+            ? [.stationary, .ignoresCycle, .fullScreenAuxiliary]   // lives on the Space it was shown on
+            : [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
 
         let view = NSView()
         view.wantsLayer = true
@@ -263,6 +327,15 @@ final class CornerWindow: NSWindow {
 
 final class CornerController: NSObject {
     private var windowsByDisplay: [CGDirectDisplayID: [CornerWindow]] = [:]
+    /// Rounded desktops: one set of corners per Space per display. These live on their own
+    /// desktop and slide with it during a Spaces swipe, while the corners above stay on the
+    /// glass. At rest the two sets sit exactly on top of each other. Fallback (public API
+    /// only): a set is made the first time you visit a Space.
+    private var spaceSets: [CGDirectDisplayID: [[CornerWindow]]] = [:]
+    /// Same, keyed by Space ID, when the Spaces list is available (corners on every Space,
+    /// including ones you just added).
+    private var spaceSetsByID: [CGDirectDisplayID: [UInt64: [CornerWindow]]] = [:]
+    private var spaceTimer: Timer?
 
     override init() {
         super.init()
@@ -275,6 +348,8 @@ final class CornerController: NSObject {
         ws.addObserver(self, selector: #selector(screensChanged),
                        name: NSWorkspace.didWakeNotification, object: nil)
         let dnc = DistributedNotificationCenter.default()
+        ws.addObserver(self, selector: #selector(spaceChanged),
+                       name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
         dnc.addObserver(self, selector: #selector(screenLocked),
                         name: NSNotification.Name("com.apple.screenIsLocked"), object: nil)
         dnc.addObserver(self, selector: #selector(screenUnlocked),
@@ -282,6 +357,9 @@ final class CornerController: NSObject {
     }
 
     private var allWindows: [CornerWindow] { windowsByDisplay.values.flatMap { $0 } }
+    private var allSpaceWindows: [CornerWindow] {
+        spaceSets.values.flatMap { $0.flatMap { $0 } } + spaceSetsByID.values.flatMap { $0.values.flatMap { $0 } }
+    }
 
     private func displayID(_ screen: NSScreen) -> CGDirectDisplayID {
         (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
@@ -314,7 +392,142 @@ final class CornerController: NSObject {
             windowsByDisplay[id] = nil
         }
 
-        if fadeInNew { fresh.forEach { $0.pour(delay: pourDelay) } }
+        if fadeInNew && !fresh.isEmpty {
+            fresh.forEach { $0.pour(delay: pourDelay) }
+            // Let the pour play on the glass first; per-Space corners would cover it.
+            DispatchQueue.main.asyncAfter(deadline: .now() + pourDelay + 1.5) { [weak self] in
+                self?.syncSpaces()
+            }
+        } else {
+            syncSpaces()
+        }
+    }
+
+    // MARK: Rounded desktops
+
+    /// Keep the per-Space corners in step: re-place every set (radius, display changes), and
+    /// make a set for the current Space of each display if it doesn't have one yet.
+    private func syncSpaces() {
+        guard Settings.enabled, Settings.roundSpaces else { clearSpaces(); stopSpaceTimer(); return }
+        if let all = Spaces.shared.list() {
+            syncAllSpaces(all)
+            startSpaceTimer()
+        } else {
+            syncVisitedSpaces()
+        }
+    }
+
+    private func displayUUID(_ id: CGDirectDisplayID) -> String {
+        guard let u = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() else { return "" }
+        return (CFUUIDCreateString(nil, u) as String? ?? "").uppercased()
+    }
+
+    private func makeSpaceSet(on screen: NSScreen) -> [CornerWindow] {
+        Corner.allCases.filter(Settings.isOn).map { corner in
+            let w = CornerWindow(corner: corner, perSpace: true)
+            w.level = NSWindow.Level(rawValue: 999)
+            w.place(on: screen, radius: Settings.radius, continuous: Settings.continuous)
+            w.orderFrontRegardless()
+            return w
+        }
+    }
+
+    /// Every Space of every display gets its corners right away, including new ones.
+    private func syncAllSpaces(_ all: [String: [UInt64]]) {
+        let r = Settings.radius, continuous = Settings.continuous
+        var seen = Set<CGDirectDisplayID>()
+        for screen in NSScreen.screens where Settings.wants(screen) {
+            let id = displayID(screen)
+            seen.insert(id)
+            // With "Displays have separate Spaces" off, every display shares the "Main" list.
+            let spaceIDs = all[displayUUID(id)] ?? all["MAIN"] ?? []
+            var byID = spaceSetsByID[id] ?? [:]
+            for (sid, group) in byID where !spaceIDs.contains(sid) {   // Space was removed
+                group.forEach { $0.orderOut(nil) }
+                byID[sid] = nil
+            }
+            for sid in spaceIDs {
+                if let group = byID[sid] {
+                    group.forEach { $0.place(on: screen, radius: r, continuous: continuous) }
+                } else {
+                    let group = makeSpaceSet(on: screen)
+                    Spaces.shared.move(group, to: sid)
+                    byID[sid] = group
+                }
+            }
+            spaceSetsByID[id] = byID
+        }
+        for (id, byID) in spaceSetsByID where !seen.contains(id) {
+            byID.values.forEach { $0.forEach { $0.orderOut(nil) } }
+            spaceSetsByID[id] = nil
+        }
+    }
+
+    /// Adding a Space in Mission Control sends no notification, so look for new ones once a
+    /// second (a cheap read of the Spaces list; nothing is redrawn unless something changed).
+    private func startSpaceTimer() {
+        guard spaceTimer == nil else { return }
+        spaceTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            guard let self, Settings.enabled, Settings.roundSpaces,
+                  let all = Spaces.shared.list() else { return }
+            let known = self.spaceSetsByID.values.reduce(0) { $0 + $1.count }
+            let wanted = NSScreen.screens.filter(Settings.wants).reduce(0) {
+                $0 + (all[self.displayUUID(self.displayID($1))] ?? all["MAIN"] ?? []).count
+            }
+            if known != wanted { self.syncAllSpaces(all) }
+        }
+    }
+
+    private func stopSpaceTimer() {
+        spaceTimer?.invalidate()
+        spaceTimer = nil
+    }
+
+    /// Public-API fallback: make a set the first time you arrive on a Space.
+    private func syncVisitedSpaces() {
+        let r = Settings.radius, continuous = Settings.continuous
+        var seen = Set<CGDirectDisplayID>()
+        for screen in NSScreen.screens where Settings.wants(screen) {
+            let id = displayID(screen)
+            seen.insert(id)
+            var sets = spaceSets[id] ?? []
+            for group in sets { group.forEach { $0.place(on: screen, radius: r, continuous: continuous) } }
+            let here = sets.indices.filter { sets[$0].first?.isOnActiveSpace ?? false }
+            if here.isEmpty {
+                let group = makeSpaceSet(on: screen)
+                if !group.isEmpty { sets.append(group) }
+            } else if here.count > 1 {
+                // A Space was removed and macOS moved its windows here: keep one set.
+                for i in here.dropFirst().reversed() {
+                    sets[i].forEach { $0.orderOut(nil) }
+                    sets.remove(at: i)
+                }
+            }
+            spaceSets[id] = sets
+        }
+        for (id, sets) in spaceSets where !seen.contains(id) {
+            sets.forEach { $0.forEach { $0.orderOut(nil) } }
+            spaceSets[id] = nil
+        }
+    }
+
+    /// Drop every per-Space set (they are rebuilt Space by Space as you visit them).
+    private func clearSpaces() {
+        allSpaceWindows.forEach { $0.orderOut(nil) }
+        spaceSets.removeAll()
+        spaceSetsByID.removeAll()
+    }
+
+    /// The Rounded desktops switch changed.
+    func spacesSettingChanged() {
+        clearSpaces()
+        syncSpaces()
+    }
+
+    @objc private func spaceChanged() {
+        syncSpaces()
+        // A Space that appears mid-swipe is picked up on the next pass too.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.syncSpaces() }
     }
 
     private func makeWindow(_ corner: Corner, on screen: NSScreen, startSquare: Bool) -> CornerWindow {
@@ -337,11 +550,13 @@ final class CornerController: NSObject {
             windows.forEach { w in w.drain { w.orderOut(nil) } }
             windowsByDisplay[id] = nil
         }
+        clearSpaces()
         sync(fadeInNew: true)
     }
 
     /// Turn one corner on (pours in) or off (drains out) on every display, leaving the others alone.
     func setCorner(_ corner: Corner, on: Bool) {
+        clearSpaces()   // so the pour or drain on the glass isn't hidden underneath
         for screen in NSScreen.screens where Settings.wants(screen) {
             let id = displayID(screen)
             var list = windowsByDisplay[id] ?? []
@@ -357,12 +572,17 @@ final class CornerController: NSObject {
             }
             windowsByDisplay[id] = list
         }
+        // Per-Space corners come back once the corner on the glass has settled.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            self?.syncSpaces()
+        }
     }
 
     /// Tear everything down and build again (used only for settings the user just changed).
     func rebuild(fadeIn: Bool) {
         allWindows.forEach { $0.orderOut(nil) }
         windowsByDisplay.removeAll()
+        clearSpaces()
         sync(fadeInNew: fadeIn)
     }
 
@@ -371,6 +591,7 @@ final class CornerController: NSObject {
         if on {
             sync(fadeInNew: true)   // pours in
         } else {
+            clearSpaces()
             let windows = allWindows
             windowsByDisplay.removeAll()
             fade(windows, to: 0, duration: 0.3) { windows.forEach { $0.orderOut(nil) } }
@@ -394,13 +615,13 @@ final class CornerController: NSObject {
     // Only used by the public-API fallback mode. In Stay On mode the corners just stay.
     @objc private func screenLocked() {
         guard Settings.lockMode == .fadeOnLock || !SkyLight.shared.available else { return }
-        allWindows.forEach { $0.goSquare() }   // vanish before the desktop scales down
+        (allWindows + allSpaceWindows).forEach { $0.goSquare() }   // vanish before the desktop scales down
     }
 
     @objc private func screenUnlocked() {
         guard Settings.lockMode == .fadeOnLock || !SkyLight.shared.available else { return }
         // Let the desktop's scale-up animation finish, then pour the corners in.
-        allWindows.forEach { $0.pour(delay: 0.45) }
+        (allWindows + allSpaceWindows).forEach { $0.pour(delay: 0.45) }
     }
 }
 

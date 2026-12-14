@@ -67,6 +67,7 @@ struct SettingsView: View {
     @AppStorage("showMenuBarIcon") private var showMenuBarIcon = true
     @AppStorage("display.primary") private var primaryDisplay = true
     @AppStorage("display.secondary") private var secondaryDisplays = true
+    @AppStorage("roundSpaces") private var roundSpaces = true
     @AppStorage("corner.topLeft") private var tl = true
     @AppStorage("corner.topRight") private var tr = true
     @AppStorage("corner.bottomLeft") private var bl = true
@@ -100,6 +101,10 @@ struct SettingsView: View {
                 Divider()
                 row("Secondary displays") {
                     Toggle("", isOn: $secondaryDisplays).labelsHidden().toggleStyle(.switch)
+                }
+                Divider()
+                row("Round desktops when switching Spaces") {
+                    Toggle("", isOn: $roundSpaces).labelsHidden().toggleStyle(.switch)
                 }
             }
             card {
@@ -150,6 +155,7 @@ struct SettingsView: View {
         .onChange(of: launchAtLogin) { on in setLaunchAtLogin(on) }
         .onChange(of: primaryDisplay) { _ in controller.displaysChanged() }
         .onChange(of: secondaryDisplays) { _ in controller.displaysChanged() }
+        .onChange(of: roundSpaces) { _ in controller.spacesSettingChanged() }
         .onChange(of: showMenuBarIcon) { _ in
             NotificationCenter.default.post(name: .menuBarIconSettingChanged, object: nil)
         }

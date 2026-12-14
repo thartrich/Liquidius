@@ -45,6 +45,13 @@ or double-click Liquidius in Applications while it's running.
 - **Corner checkboxes** on the wallpaper preview: turn each corner on or off.
 - **Shape** (Continuous matches Apple's squircle; Circular is a plain arc) and **Radius**.
 - **Primary display** and **Secondary displays**: choose which screens get rounded corners (both on by default). Turning one off drains its corners away; plugging a display in pours them in.
+- **Round desktops when switching Spaces** (on by default): each desktop gets its own rounded
+  corners that slide with it when you swipe between Spaces, so the moving wallpaper has rounded
+  edges too, while the corners on the glass stay put. Every Space gets its corners right away,
+  including one you've just added in Mission Control (Liquidius checks the list of Spaces once a
+  second). This reads the Spaces list and moves only Liquidius' own windows, through private
+  SkyLight calls, so it needs no permissions. If a macOS update removes them, a desktop instead gets
+  its corners the first time you visit it.
 - **Lock screen**
   - **Stay on** (default): corners sit in a private WindowServer layer at lock-screen level,
     so they stay on the lock screen and don't scale with the desktop. Uses private SkyLight
