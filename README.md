@@ -1,6 +1,6 @@
 # Liquidius
 
-Rounded corners for every Mac display, poured in like liquid. Liquidius stays on through
+Rounded corners for every Mac display, just like Apple Liquid displays. Liquidius stays on through
 sleep, wake and the lock screen, so the corners never pop or fly. No permissions needed
 (no Screen Recording, no Accessibility).
 
