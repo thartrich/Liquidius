@@ -8,7 +8,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 HERE=os.path.dirname(os.path.abspath(__file__)); BASE=os.path.dirname(HERE)
 S=2; W,H=660*S,400*S
 BZ=14*S; R=20*S
-NOTES_X=326
+NOTES_X=326; NOTES_Y=146
 OX=OY=0  # shifts the windows, used by the README hero
 MS=TL=1.0  # menu bar and traffic light scale, smaller in the README hero
 SF='/System/Library/Fonts/SFNS.ttf'
@@ -98,7 +98,7 @@ def render(name,st):
             if lw: d.rounded_rectangle((tx,y+72*S+i*15*S,tx+min(lw*S,x+w-tx-20*S),y+78*S+i*15*S),radius=3*S,fill=st['muted'])
 
     window(40,62,352,262,calendar)
-    window(NOTES_X,146,300,220,notes)
+    window(NOTES_X,NOTES_Y,300,220,notes)
 
     if HERO_MENU: return img   # the README hero draws its own menu bar
     # transparent menu bar
@@ -200,7 +200,7 @@ def magnifier(base,hi,mag,cx,cy,target,r):
     ring=ring.resize((2*r+4,2*r+4),Image.LANCZOS)
     base.alpha_composite(ring,(cx-r-2,cy-r-2))
 
-HERO_MENU=True; BZ=0; OX,OY=22,-4; TL=1.0; MS=1.0; NOTES_X=248
+HERO_MENU=True; BZ=0; OX,OY=22,-18; TL=1.0; MS=1.0; NOTES_X=204; NOTES_Y=178
 MAG=2; LR=88
 docs=os.path.join(BASE,'docs'); os.makedirs(docs,exist_ok=True)
 for n,st in STYLES.items():
