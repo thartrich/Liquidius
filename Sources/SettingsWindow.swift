@@ -13,21 +13,59 @@ final class SettingsWindowController {
     private var window: NSWindow?
 
     func show(controller: CornerController) {
-        if window == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 560),
-                             styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
-                             backing: .buffered, defer: false)
-            w.titlebarAppearsTransparent = true
-            w.titleVisibility = .hidden
-            w.isReleasedWhenClosed = false
-            let host = NSHostingView(rootView: SettingsView(controller: controller))
-            w.contentView = host
-            w.setContentSize(host.fittingSize)
-            w.center()
-            window = w
+        // Bring the panel to the front, also when it's already open behind other windows.
+        if #available(macOS 14.0, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
+        if let window {
+            NSLog("Liquidius: settings panel brought to front")
+            window.alphaValue = 1
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            window.makeKeyAndOrderFront(nil)
+            window.orderFrontRegardless()
+            return
         }
-        NSApp.activate(ignoringOtherApps: true)
-        window?.makeKeyAndOrderFront(nil)
+        // First open: lay the panel out completely before anyone sees it. Otherwise SwiftUI
+        // draws a first frame, then resizes the window to fit, which shows up as a quick
+        // glitch (and could leave empty space at the bottom).
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 560),
+                         styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
+                         backing: .buffered, defer: false)
+        w.titlebarAppearsTransparent = true
+        w.titleVisibility = .hidden
+        w.isReleasedWhenClosed = false
+        w.animationBehavior = .none
+        let host = NSHostingView(rootView: SettingsView(controller: controller)
+            .fixedSize(horizontal: false, vertical: true))
+        // Report the content's size (so fittingSize works), but don't let SwiftUI resize the
+        // window on its own after it's shown.
+        host.sizingOptions = [.intrinsicContentSize]
+        w.contentView = host
+        fit(w, host)
+        w.center()
+        w.alphaValue = 0                 // invisible until the first real frame is drawn
+        w.makeKeyAndOrderFront(nil)
+        window = w
+        // Measure again after SwiftUI's first pass (fonts, wrapped text), then fade in.
+        DispatchQueue.main.async { [weak self] in
+            self?.fit(w, host, keepTop: true)
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.12
+                w.animator().alphaValue = 1
+            }
+        }
+        // Belt and braces: never leave the panel invisible.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { w.alphaValue = 1 }
+        NSLog("Liquidius: settings panel opened (%.0f x %.0f)", w.frame.width, w.frame.height)
+    }
+
+    private func fit(_ w: NSWindow, _ host: NSView, keepTop: Bool = false) {
+        host.layoutSubtreeIfNeeded()
+        // Fall back to a sensible height if SwiftUI hasn't measured yet.
+        let h = host.fittingSize.height
+        let size = NSSize(width: 420, height: ceil(h > 200 ? h : 820))
+        if keepTop && abs(host.frame.height - size.height) < 0.5 { return }   // already right
+        let top = w.frame.maxY
+        w.setContentSize(size)
+        if keepTop { w.setFrameTopLeftPoint(NSPoint(x: w.frame.minX, y: top)) }
     }
 }
 

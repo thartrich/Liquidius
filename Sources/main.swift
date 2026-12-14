@@ -336,6 +336,15 @@ final class CornerController: NSObject {
     /// including ones you just added).
     private var spaceSetsByID: [CGDirectDisplayID: [UInt64: [CornerWindow]]] = [:]
     private var spaceTimer: Timer?
+    /// The per-Space corners belong to the desktop, so macOS scales them along with it when
+    /// the lock screen comes in, which looks like corners flying. They're only needed while
+    /// you swipe between Spaces, so they hide whenever you're idle or locked and come back
+    /// the moment you touch the keyboard, mouse or trackpad.
+    private var spacesHidden = false
+    private var locked = false
+    private var holdUntil = Date.distantPast   // keep hidden while the unlock animation plays
+    private var idleTimer: Timer?
+    private static let idleHideAfter: TimeInterval = 10
 
     override init() {
         super.init()
@@ -350,6 +359,15 @@ final class CornerController: NSObject {
         let dnc = DistributedNotificationCenter.default()
         ws.addObserver(self, selector: #selector(spaceChanged),
                        name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        ws.addObserver(self, selector: #selector(hideSpaceCornersNow),
+                       name: NSWorkspace.screensDidSleepNotification, object: nil)
+        ws.addObserver(self, selector: #selector(hideSpaceCornersNow),
+                       name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
+        dnc.addObserver(self, selector: #selector(hideSpaceCornersNow),
+                        name: NSNotification.Name("com.apple.screensaver.didstart"), object: nil)
+        idleTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            self?.checkIdle()
+        }
         dnc.addObserver(self, selector: #selector(screenLocked),
                         name: NSNotification.Name("com.apple.screenIsLocked"), object: nil)
         dnc.addObserver(self, selector: #selector(screenUnlocked),
@@ -427,6 +445,7 @@ final class CornerController: NSObject {
             let w = CornerWindow(corner: corner, perSpace: true)
             w.level = NSWindow.Level(rawValue: 999)
             w.place(on: screen, radius: Settings.radius, continuous: Settings.continuous)
+            w.alphaValue = spacesHidden ? 0 : 1
             w.orderFrontRegardless()
             return w
         }
@@ -613,12 +632,44 @@ final class CornerController: NSObject {
     @objc private func screensChanged() { sync(fadeInNew: true) }
 
     // Only used by the public-API fallback mode. In Stay On mode the corners just stay.
+    // MARK: Idle and lock: keep the per-Space corners out of the lock animation
+
+    private func setSpaceCornersHidden(_ hidden: Bool) {
+        guard hidden != spacesHidden else { return }
+        spacesHidden = hidden
+        allSpaceWindows.forEach { $0.alphaValue = hidden ? 0 : 1 }
+    }
+
+    @objc private func hideSpaceCornersNow() { setSpaceCornersHidden(true) }
+
+    /// Seconds since the last keyboard, mouse or trackpad input. Public API, no permission.
+    private var idleSeconds: TimeInterval {
+        let anyInput = CGEventType(rawValue: ~0)!
+        return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)
+    }
+
+    private func checkIdle() {
+        guard !locked, Date() >= holdUntil else { return }
+        let idle = idleSeconds
+        if idle >= Self.idleHideAfter { setSpaceCornersHidden(true) }
+        else if idle < 1 { setSpaceCornersHidden(false) }
+    }
+
     @objc private func screenLocked() {
+        locked = true
+        setSpaceCornersHidden(true)
         guard Settings.lockMode == .fadeOnLock || !SkyLight.shared.available else { return }
         (allWindows + allSpaceWindows).forEach { $0.goSquare() }   // vanish before the desktop scales down
     }
 
     @objc private func screenUnlocked() {
+        locked = false
+        holdUntil = Date().addingTimeInterval(1.0)
+        // Bring the per-Space corners back once the desktop has finished scaling up.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            guard let self, !self.locked else { return }
+            self.setSpaceCornersHidden(false)
+        }
         guard Settings.lockMode == .fadeOnLock || !SkyLight.shared.available else { return }
         // Let the desktop's scale-up animation finish, then pour the corners in.
         (allWindows + allSpaceWindows).forEach { $0.pour(delay: 0.45) }
@@ -631,6 +682,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let corners = CornerController()
     private let settings = SettingsWindowController()
     private var statusItem: NSStatusItem?
+    private var launchedAsLoginItem = false
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // macOS tags the "open" event when it starts an app at login.
+        if let event = NSAppleEventManager.shared().currentAppleEvent,
+           event.eventID == AEEventID(kAEOpenApplication),
+           event.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == OSType(keyAELaunchedAsLogInItem) {
+            launchedAsLoginItem = true
+        }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Settings.register()
@@ -655,9 +716,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // settle first. The corner windows start empty (square), so nothing shows until then.
         let justBooted = ProcessInfo.processInfo.systemUptime < 300
         corners.sync(fadeInNew: true, pourDelay: justBooted ? 1.6 : 0.2)
-        // Like Displaperture: show the panel the first time, then only when reopened.
-        if !UserDefaults.standard.bool(forKey: "hasLaunched") {
-            UserDefaults.standard.set(true, forKey: "hasLaunched")
+        // Opening Liquidius yourself (double-click, Spotlight, Launchpad) shows the panel.
+        // Starting at login or right after a restart doesn't: it just rounds the corners.
+        let firstLaunch = !UserDefaults.standard.bool(forKey: "hasLaunched")
+        UserDefaults.standard.set(true, forKey: "hasLaunched")
+        NSLog("Liquidius: launched (login item: %@, uptime %.0f s, first launch: %@)",
+              launchedAsLoginItem ? "yes" : "no", ProcessInfo.processInfo.systemUptime,
+              firstLaunch ? "yes" : "no")
+        // Login items start within a minute or so of logging in after a restart.
+        let atStartup = launchedAsLoginItem || ProcessInfo.processInfo.systemUptime < 90
+        if firstLaunch || !atStartup {
             settings.show(controller: corners)
         }
     }
@@ -670,6 +738,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // Double-clicking Liquidius while it's running opens the panel.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        NSLog("Liquidius: reopened (double-click while running)")
         settings.show(controller: corners)
         return false
     }

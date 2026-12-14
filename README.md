@@ -28,19 +28,30 @@ Rounded corners for every Mac display, just like Apple Liquid displays. Liquidiu
 ./make_dmg.sh
 ```
 
-
 This builds a universal app (Apple silicon and Intel) and writes `build/Liquidius.dmg`
 with an Applications shortcut. The DMG window background comes in light and dark versions
 (`Resources/dmg/background-light.png` / `background-dark.png`, drawn by `design/make_dmg_background.py`).
 Finder can't switch a DMG background with the viewer's appearance, so the script uses your Mac's
 current appearance, or pass `light` or `dark` (`./make_dmg.sh dark`). It sets the window size and icon positions
-through Finder, so the first run asks once to let Terminal control Finder. The app is ad-hoc signed, not notarized, so on another Mac
+using [dmgbuild](https://github.com/dmgbuild/dmgbuild), which the script installs once into
+`.dmgbuild-venv` (needs `python3` and an internet connection the first time). There's no Finder
+scripting, so no permission prompt. The app is ad-hoc signed, not notarized, so on another Mac
 the first launch needs right-click > Open (or System Settings > Privacy & Security > Open Anyway).
+
+### DMG from GitHub
+
+`.github/workflows/release.yml` builds the app and both DMGs on a GitHub Mac:
+
+- **Release:** push a version tag, for example `git tag v1.0 && git push origin v1.0`. A GitHub
+  Release is created with `Liquidius.dmg` (light window) and `Liquidius-Dark.dmg` attached.
+- **Just the files:** in the repo's Actions tab, pick **Build DMG** > **Run workflow**. The DMGs
+  are under the run's Artifacts.
 
 ## Settings panel
 
 Opens the first time you launch Liquidius. After that, click the Liquidius icon in the menu bar,
-or double-click Liquidius in Applications while it's running.
+or double-click Liquidius in Applications, whether or not it's already running. When Liquidius
+starts at login it stays out of the way and just rounds the corners.
 
 - **Corner checkboxes** on the wallpaper preview: turn each corner on or off.
 - **Shape** (Continuous matches Apple's squircle; Circular is a plain arc) and **Radius**.
@@ -52,6 +63,10 @@ or double-click Liquidius in Applications while it's running.
   second). This reads the Spaces list and moves only Liquidius' own windows, through private
   SkyLight calls, so it needs no permissions. If a macOS update removes them, a desktop instead gets
   its corners the first time you visit it.
+  These desktop corners belong to the desktop, so macOS would scale them with it during the
+  lock-screen animation. To avoid that they hide after 10 seconds without input, when the display
+  sleeps or the screen locks, and come back as soon as you use the keyboard, mouse or trackpad.
+  The corners on the glass are never affected.
 - **Lock screen**
   - **Stay on** (default): corners sit in a private WindowServer layer at lock-screen level,
     so they stay on the lock screen and don't scale with the desktop. Uses private SkyLight
