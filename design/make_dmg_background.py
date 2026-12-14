@@ -8,6 +8,9 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 HERE=os.path.dirname(os.path.abspath(__file__)); BASE=os.path.dirname(HERE)
 S=2; W,H=660*S,400*S
 BZ=14*S; R=20*S
+NOTES_X=326
+OX=OY=0  # shifts the windows, used by the README hero
+MS=TL=1.0  # menu bar and traffic light scale, smaller in the README hero
 SF='/System/Library/Fonts/SFNS.ttf'
 def font(size, weight='Medium'):
     if os.path.exists(SF):
@@ -42,7 +45,7 @@ def render(name,st):
         layer.putalpha(Image.composite(layer.getchannel('A'),Image.new('L',(W,H),0),SCREEN)); img.alpha_composite(layer)
 
     def window(x,y,w,h,content):
-        x,y,w,h=x*S,y*S,w*S,h*S; r=11*S
+        x,y,w,h=(x+OX)*S,(y+OY)*S,w*S,h*S; r=11*S
         sh_=Image.new('RGBA',(W,H),(0,0,0,0))
         ImageDraw.Draw(sh_).rounded_rectangle((x,y+10*S,x+w,y+h+10*S),radius=r,fill=st['shadow'])
         put(sh_.filter(ImageFilter.GaussianBlur(16*S)))
@@ -50,8 +53,8 @@ def render(name,st):
         dl.rounded_rectangle((x,y,x+w,y+h),radius=r,fill=st['win'],outline=st['rim'],width=S)
         content(dl,x,y,w,h)
         for i,n in enumerate(['light-red','light-yellow','light-green']):
-            L=Image.open(io.BytesIO(cairosvg.svg2png(url=os.path.join(HERE,f'{n}.svg'),output_width=12*S,output_height=12*S))).convert('RGBA')
-            lay.alpha_composite(L,(x+14*S+i*20*S,y+14*S))
+            L=Image.open(io.BytesIO(cairosvg.svg2png(url=os.path.join(HERE,f'{n}.svg'),output_width=int(12*S*TL),output_height=int(12*S*TL)))).convert('RGBA')
+            lay.alpha_composite(L,(x+int((14+i*20*TL)*S),y+int((14+6*(1-TL))*S)))
         put(lay)
 
     def calendar(d,x,y,w,h):
@@ -95,20 +98,114 @@ def render(name,st):
             if lw: d.rounded_rectangle((tx,y+72*S+i*15*S,tx+min(lw*S,x+w-tx-20*S),y+78*S+i*15*S),radius=3*S,fill=st['muted'])
 
     window(40,62,352,262,calendar)
-    window(326,146,300,220,notes)
+    window(NOTES_X,146,300,220,notes)
 
+    if HERO_MENU: return img   # the README hero draws its own menu bar
     # transparent menu bar
     my=BZ+14*S
-    logo=Image.open(io.BytesIO(cairosvg.svg2png(url=os.path.join(HERE,'menu-logo.svg'),output_width=int(13*S*814/1000),output_height=13*S))).convert('RGBA')
+    logo=Image.open(io.BytesIO(cairosvg.svg2png(url=os.path.join(HERE,'menu-logo.svg'),output_width=int(13*S*MS*814/1000),output_height=int(13*S*MS)))).convert('RGBA')
     tint=Image.new('RGBA',logo.size,st['menu']); tint.putalpha(logo.getchannel('A'))
-    lx=BZ+30*S; img.alpha_composite(tint,(lx,int(my-6.5*S)))
-    d=ImageDraw.Draw(img); f=font(12*S); x=lx+logo.width+16*S
+    lx=BZ+30*S; img.alpha_composite(tint,(lx,int(my-6.5*S*MS)))
+    d=ImageDraw.Draw(img); f=font(12*S*MS); x=lx+logo.width+16*S*MS
     for word in ['Liquidius','File','Edit']:
-        d.text((x,my),word,font=font(12*S,'Bold' if word=='Liquidius' else 'Medium'),fill=st['menu'],anchor='lm')
-        x+=d.textlength(word,font=f)+16*S
+        d.text((x,my),word,font=font(12*S*MS,'Bold' if word=='Liquidius' else 'Medium'),fill=st['menu'],anchor='lm')
+        x+=d.textlength(word,font=f)+16*S*MS
 
+    if name.startswith('hero'): return img
     out=os.path.join(BASE,'Resources','dmg'); os.makedirs(out,exist_ok=True)
     img.convert('RGB').save(os.path.join(out,f'background-{name}@2x.png'))
     img.convert('RGB').resize((W//2,H//2),Image.LANCZOS).save(os.path.join(out,f'background-{name}.png'))
 
+HERO_MENU=False
 for n,st in STYLES.items(): render(n,st)
+
+# ---------------------------------------------------------------------------------------
+# README hero: a close-up of a MacBook Pro's top-left screen corner (bezel, notch, menu bar)
+# with Liquidius' rounded corner, plus a simple magnifier on the corner.
+# k scales the whole picture (k=1 is the README size; the magnifier uses a larger copy).
+Z=1.0; M=114                         # zoom on the corner, margin around the frame
+CW0,CH0=1792,1262                    # canvas at k=1
+_scenes={}
+
+def hero_shot(name,st,k=1.0):
+    global S,W,H,R
+    dark=name=='dark'
+    PT=1.68*Z*k
+    CW,CH=int(CW0*k),int(CH0*k)
+    FX=FY=int(M*k); FR=int(46*Z*k)                                   # aluminium edge
+    SX,SY,SR=int((M+42*Z)*k),int((M+45*Z)*k),int(30*Z*k)             # screen, Liquidius radius
+    NX0,NX1,NB=int((M+1154*Z)*k),int((M+1464*Z)*k),int((M+97*Z)*k)   # notch
+    # desktop: the DMG scene at MacBook Pro scale (1512 x 982 pt), no menu bar
+    if name not in _scenes:
+        S=5; W,H=704*S,int(704*S*982/1512); R=int(30*Z*W/(1512*1.68*Z))
+        _scenes[name]=render('hero',st)
+    src=_scenes[name]
+    sw=1512*PT; f=src.width/sw
+    region=src.crop((0,0,int((CW-SX)*f)+1,int((CH-SY)*f)+1)).resize((CW-SX,CH-SY),Image.LANCZOS)
+    canvas=Image.new('RGBA',(CW,CH),(0,0,0,0))
+    big=lambda v:int(v*k)
+    sh_=Image.new('RGBA',(CW,CH),(0,0,0,0))
+    ImageDraw.Draw(sh_).rounded_rectangle((FX,FY+big(6),CW+big(200),CH+big(200)),radius=FR,fill=(0,0,0,70))
+    canvas.alpha_composite(sh_.filter(ImageFilter.GaussianBlur(18*k)))
+    d=ImageDraw.Draw(canvas)
+    d.rounded_rectangle((FX,FY,CW+big(200),CH+big(200)),radius=FR,fill=(150,152,158,255))
+    d.rounded_rectangle((FX+big(2),FY+big(2),CW+big(200),CH+big(200)),radius=FR-big(2),fill=(196,198,203,255))
+    d.rounded_rectangle((FX+big(5),FY+big(5),CW+big(200),CH+big(200)),radius=FR-big(5),fill=(10,10,11,255))
+    m=Image.new('L',(CW-SX,CH-SY),0)
+    ImageDraw.Draw(m).rounded_rectangle((0,0,CW-SX+big(200),CH-SY+big(200)),radius=SR,fill=255)
+    canvas.paste(region,(SX,SY),m)
+    # menu bar
+    col=(0,0,0,255) if not dark else (255,255,255,255)
+    my=(SY+NB)/2
+    fs=13*PT
+    bold,reg=font(fs,'Bold'),font(fs,'SemiBold' if os.path.exists(SF) else 'Medium')
+    lh=15*PT
+    logo=Image.open(io.BytesIO(cairosvg.svg2png(url=os.path.join(HERE,'menu-logo.svg'),
+         output_width=int(lh*814/1000),output_height=int(lh)))).convert('RGBA')
+    tint=Image.new('RGBA',logo.size,col); tint.putalpha(logo.getchannel('A'))
+    x=SX+21*PT; canvas.alpha_composite(tint,(int(x),int(my-lh/2-k)))
+    x+=logo.width+20*PT
+    d=ImageDraw.Draw(canvas)
+    for i,word in enumerate(['Finder','File','Edit','View','Window','Help']):
+        f=bold if i==0 else reg
+        d.text((x,my),word,font=f,fill=col,anchor='lm'); x+=d.textlength(word,font=f)+20*PT
+    # notch with its camera
+    d.rounded_rectangle((NX0,SY-big(20),NX1,NB),radius=big(14),fill=(10,10,11,255))
+    fz=big(16)
+    for side in (-1,1):   # small concave fillets where the notch meets the bezel
+        fx=NX0 if side<0 else NX1
+        fil=Image.new('RGBA',(fz,fz),(10,10,11,255)); fm=Image.new('L',(fz,fz),255)
+        ImageDraw.Draw(fm).ellipse(((-fz,0,fz,2*fz) if side<0 else (0,0,2*fz,2*fz)),fill=0)
+        canvas.paste(fil,(fx-fz if side<0 else fx,SY),fm)
+    cx,cy=(NX0+NX1)//2,SY+big(12)
+    d.ellipse((cx-big(6),cy-big(6),cx+big(6),cy+big(6)),fill=(24,26,34,255))
+    d.ellipse((cx-big(3),cy-big(3),cx+big(3),cy+big(3)),fill=(34,44,70,255))
+    return canvas,(SX+SR*(1-0.7071),SY+SR*(1-0.7071))
+
+def magnifier(base,hi,mag,cx,cy,target,r):
+    """A plain round lens at (cx,cy) showing target magnified: hairline rim, soft shadow."""
+    Wb,Hb=base.size
+    sh_=Image.new('RGBA',(Wb,Hb),(0,0,0,0))
+    ImageDraw.Draw(sh_).ellipse((cx-r,cy-r+10,cx+r,cy+r+10),fill=(0,0,0,90))
+    base.alpha_composite(sh_.filter(ImageFilter.GaussianBlur(20)))
+    tx,ty=int(target[0]*mag),int(target[1]*mag)
+    view=Image.new('RGBA',(2*r,2*r),(255,255,255,255))
+    view.alpha_composite(hi.crop((tx-r,ty-r,tx+r,ty+r)))
+    m=Image.new('L',(2*r*4,2*r*4),0); ImageDraw.Draw(m).ellipse((0,0,8*r-1,8*r-1),fill=255)
+    m=m.resize((2*r,2*r),Image.LANCZOS)
+    base.paste(view,(cx-r,cy-r),m)
+    ring=Image.new('RGBA',(8*r+16,8*r+16),(0,0,0,0)); dr=ImageDraw.Draw(ring)
+    dr.ellipse((8,8,8*r+8,8*r+8),outline=(0,0,0,40),width=12)        # faint outer line
+    dr.ellipse((14,14,8*r+2,8*r+2),outline=(255,255,255,255),width=14) # white rim
+    ring=ring.resize((2*r+4,2*r+4),Image.LANCZOS)
+    base.alpha_composite(ring,(cx-r-2,cy-r-2))
+
+HERO_MENU=True; BZ=0; OX,OY=22,-4; TL=1.0; MS=1.0; NOTES_X=248
+MAG=2; LR=88
+docs=os.path.join(BASE,'docs'); os.makedirs(docs,exist_ok=True)
+for n,st in STYLES.items():
+    lo,corner=hero_shot(n,st)
+    hi,_=hero_shot(n,st,MAG)
+    # lens sits right on the corner and the Apple logo, magnifying what's under it
+    magnifier(lo,hi,MAG,160,172,(180,184),LR)
+    lo.save(os.path.join(docs,f'hero-{n}.png'),optimize=True)
